@@ -13,6 +13,7 @@ data class SavedWalk(
     val points: List<TrackPoint>,
     val mode: WalkMode = WalkMode.OUTDOOR,
     val steps: Int = 0,
+    val indoorPath: List<PdrPoint> = emptyList(),
 ) {
     val durationMs: Long get() = endTime - startTime
 }
@@ -36,6 +37,7 @@ object WalkStorage {
             points = state.points,
             mode = state.mode,
             steps = state.steps,
+            indoorPath = state.indoorPath,
         )
         val json = JSONObject().apply {
             put("id", walk.id)
@@ -44,6 +46,9 @@ object WalkStorage {
             put("distanceMeters", walk.distanceMeters)
             put("mode", walk.mode.name)
             put("steps", walk.steps)
+            put("indoorPath", JSONArray().apply {
+                walk.indoorPath.forEach { p -> put(JSONArray().put(p.x.toDouble()).put(p.y.toDouble())) }
+            })
             put("points", JSONArray().apply {
                 walk.points.forEach { p -> put(JSONArray().put(p.lat).put(p.lon).put(p.time)) }
             })
@@ -83,6 +88,12 @@ object WalkStorage {
             mode = runCatching { WalkMode.valueOf(o.optString("mode", "OUTDOOR")) }
                 .getOrDefault(WalkMode.OUTDOOR),
             steps = o.optInt("steps", 0),
+            indoorPath = o.optJSONArray("indoorPath")?.let { a ->
+                List(a.length()) { i ->
+                    val p = a.getJSONArray(i)
+                    PdrPoint(p.getDouble(0).toFloat(), p.getDouble(1).toFloat())
+                }
+            } ?: emptyList(),
         )
     } catch (e: Exception) {
         null   // skip corrupted files

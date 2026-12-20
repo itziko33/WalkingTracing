@@ -9,11 +9,17 @@ import kotlinx.coroutines.flow.update
 
 data class TrackPoint(val lat: Double, val lon: Double, val time: Long)
 
+
+
 enum class WalkMode { OUTDOOR, INDOOR }
+
+/** Indoor position in metres from the start point: x = east, y = north. */
+data class PdrPoint(val x: Float, val y: Float)
 
 data class RunState(
     val mode: WalkMode = WalkMode.OUTDOOR,
     val steps: Int = 0,
+    val indoorPath: List<PdrPoint> = emptyList(),
     val isTracking: Boolean = false,
     val points: List<TrackPoint> = emptyList(),
     val distanceMeters: Double = 0.0,
@@ -29,7 +35,16 @@ object TrackingRepository {
     val state: StateFlow<RunState> = _state.asStateFlow()
 
     fun start(mode: WalkMode) {
-        _state.value = RunState(mode = mode, isTracking = true, startTime = System.currentTimeMillis())
+        _state.value = RunState(
+            mode = mode,
+            isTracking = true,
+            startTime = System.currentTimeMillis(),
+            indoorPath = if (mode == WalkMode.INDOOR) listOf(PdrPoint(0f, 0f)) else emptyList(),
+        )
+    }
+
+    fun addPdrPoint(p: PdrPoint) {
+        _state.update { it.copy(indoorPath = it.indoorPath + p) }
     }
 
     /** Indoors the distance comes from steps; outdoors GPS stays the distance source. */

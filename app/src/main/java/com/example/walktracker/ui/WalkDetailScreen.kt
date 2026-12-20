@@ -73,6 +73,15 @@ fun WalkDetailScreen(walkId: Long, onBack: () -> Unit) {
                     Stat("Time", formatElapsed(w.durationMs))
                     Stat("Pace", formatPaceOf(w.durationMs, w.distanceMeters))
                 }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Stat("Steps", "${w.steps}")
+                    Stat("Mode", if (w.mode == WalkMode.INDOOR) "Indoor" else "Outdoor")
+                }
             }
             Spacer(Modifier.height(12.dp))
             Text(
@@ -95,7 +104,11 @@ fun WalkDetailScreen(walkId: Long, onBack: () -> Unit) {
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Indoor walk — no route recorded", color = Color.Gray)
+                    if (w.indoorPath.size > 1) {
+                        IndoorPathView(path = w.indoorPath, modifier = Modifier.fillMaxSize())
+                    } else {
+                        Text("No route recorded", color = Color.Gray)
+                    }
                 }
             }
         }

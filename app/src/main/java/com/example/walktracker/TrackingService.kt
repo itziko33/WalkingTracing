@@ -27,7 +27,10 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 /**
  * Foreground service that keeps GPS running while the screen is off
@@ -39,7 +42,8 @@ class TrackingService : Service() {
         const val ACTION_START = "walktracker.START"
         const val ACTION_STOP = "walktracker.STOP"
         const val EXTRA_MODE = "walktracker.MODE"
-        const val STRIDE_M = 0.70f              // step length in metres — adjust to yours
+        const val EXTRA_STRIDE = "walktracker.STRIDE"
+        const val STRIDE_M = 0.70f              // default step length in metres
         private const val CHANNEL_ID = "tracking"
         private const val NOTIF_ID = 1
 
@@ -54,12 +58,55 @@ class TrackingService : Service() {
     private var lastAccepted: Location? = null
     private var mode = WalkMode.OUTDOOR
     private var stepBaseline = -1f
+    private var strideM = STRIDE_M
+    private var heading0 = Float.NaN      // direction of the first steps = "up" on the drawing
+
+    // ---- Indoor dead reckoning ----
+    private var lastStepCount = 0
+    private var pdrX = 0f
+    private var pdrY = 0f
+    private var hSin = 0f                 // smoothed heading as sin/cos (handles 359°→0° wrap)
+    private var hCos = 1f
+    private var hasHeading = false
+    private val rotMatrix = FloatArray(9)
+    private val orientation = FloatArray(3)
+
+    private val headingListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            SensorManager.getRotationMatrixFromVector(rotMatrix, event.values.copyOf(4))
+            SensorManager.getOrientation(rotMatrix, orientation)
+            val az = orientation[0]          // radians, 0 = north, clockwise
+            if (!hasHeading) {
+                hSin = sin(az); hCos = cos(az); hasHeading = true
+            } else {
+                hSin = 0.85f * hSin + 0.15f * sin(az)
+                hCos = 0.85f * hCos + 0.15f * cos(az)
+            }
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
+    private fun advancePdr(newSteps: Int) {
+        if (newSteps <= 0) return
+        val h = if (hasHeading) atan2(hSin, hCos) else 0f
+        if (heading0.isNaN()) heading0 = h          // first walking direction becomes "up"
+        val heading = h - heading0
+        repeat(newSteps) {
+            pdrX += strideM * sin(heading)
+            pdrY += strideM * cos(heading)
+        }
+        TrackingRepository.addPdrPoint(PdrPoint(pdrX, pdrY))
+    }
 
     private val stepListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             val total = event.values[0]               // steps since the phone booted
             if (stepBaseline < 0f) stepBaseline = total
-            TrackingRepository.setSteps((total - stepBaseline).toInt(), STRIDE_M)
+            val steps = (total - stepBaseline).toInt()
+            if (mode == WalkMode.INDOOR) advancePdr(steps - lastStepCount)
+            lastStepCount = steps
+            TrackingRepository.setSteps(steps, strideM)
+
             if (mode == WalkMode.INDOOR) {
                 getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
             }
@@ -83,9 +130,12 @@ class TrackingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> startTracking(
-                WalkMode.valueOf(intent.getStringExtra(EXTRA_MODE) ?: WalkMode.OUTDOOR.name)
-            )
+            ACTION_START -> {
+                strideM = intent.getFloatExtra(EXTRA_STRIDE, STRIDE_M)
+                startTracking(
+                    WalkMode.valueOf(intent.getStringExtra(EXTRA_MODE) ?: WalkMode.OUTDOOR.name)
+                )
+            }
             ACTION_STOP -> stopTracking()
         }
         return START_NOT_STICKY
@@ -104,6 +154,10 @@ class TrackingService : Service() {
 
         lastAccepted = null
         stepBaseline = -1f
+        lastStepCount = 0
+        pdrX = 0f; pdrY = 0f
+        hasHeading = false
+        heading0 = Float.NaN
         TrackingRepository.start(mode)
 
         createChannel()
@@ -115,6 +169,14 @@ class TrackingService : Service() {
 // maxReportLatencyUs = 0 → deliver each update immediately, no batching
                 sensorManager.registerListener(stepListener, it, SensorManager.SENSOR_DELAY_UI, 0)
             }
+        }
+
+        // Direction sensor only indoors (gyro + compass fused by Android)
+        if (mode == WalkMode.INDOOR) {
+            // GAME_ROTATION_VECTOR = gyro + accelerometer, no compass → not bent by metal indoors
+            val rot = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+                ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            rot?.let { sensorManager.registerListener(headingListener, it, SensorManager.SENSOR_DELAY_UI) }
         }
 
         // GPS only outdoors
@@ -171,6 +233,7 @@ class TrackingService : Service() {
     private fun stopTracking() {
         fused.removeLocationUpdates(callback)
         sensorManager.unregisterListener(stepListener)
+        sensorManager.unregisterListener(headingListener)
         TrackingRepository.stop()
         WalkStorage.save(applicationContext, TrackingRepository.state.value)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -180,6 +243,7 @@ class TrackingService : Service() {
     override fun onDestroy() {
         fused.removeLocationUpdates(callback)
         sensorManager.unregisterListener(stepListener)
+        sensorManager.unregisterListener(headingListener)
         super.onDestroy()
     }
 

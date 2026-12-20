@@ -31,6 +31,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.walktracker.TrackingRepository
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalContext
+import com.example.walktracker.StrideSettings
 import com.example.walktracker.WalkMode
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -46,6 +50,8 @@ fun RunScreen(
 
     val state by TrackingRepository.state.collectAsStateWithLifecycle()
     var selectedMode by rememberSaveable { mutableStateOf(WalkMode.OUTDOOR) }
+    val context = LocalContext.current
+    var strideCm by remember { mutableIntStateOf(StrideSettings.get(context)) }
 
     // Ticks every second while tracking so the timer updates
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -90,12 +96,15 @@ fun RunScreen(
                 Stat("Time", formatDuration(elapsedMs))
                 Stat("Pace", formatPace(elapsedMs, state.distanceMeters))
             }
-            if (state.isTracking || state.isFinished) {
-                Text(
-                    "${state.steps} steps · ${if (state.mode == WalkMode.INDOOR) "Indoor" else "Outdoor"}",
-                    color = Color.Gray,
-                    modifier = Modifier.padding(start = 16.dp, bottom = 12.dp)
-                )
+            val shownMode = if (state.isTracking || state.isFinished) state.mode else selectedMode
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Stat("Steps", "${state.steps}")
+                Stat("Mode", if (shownMode == WalkMode.INDOOR) "Indoor" else "Outdoor")
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -107,14 +116,7 @@ fun RunScreen(
             contentAlignment = Alignment.Center
         ) {
             if (state.mode == WalkMode.INDOOR && (state.isTracking || state.isFinished)) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "${state.steps}",
-                        style = MaterialTheme.typography.displayLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text("steps", color = Color.Gray)
-                }
+                IndoorPathView(path = state.indoorPath, modifier = Modifier.fillMaxSize())
             } else if (state.points.isNotEmpty()) {
                 RouteMap(
                     points = state.points,
@@ -137,6 +139,28 @@ fun RunScreen(
                 }
                 ModeButton("Indoor (steps)", selectedMode == WalkMode.INDOOR, Modifier.weight(1f)) {
                     selectedMode = WalkMode.INDOOR
+                }
+            }
+            if (selectedMode == WalkMode.INDOOR) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Step length: $strideCm cm")
+                    Row {
+                        OutlinedButton(onClick = {
+                            strideCm = (strideCm - 1).coerceAtLeast(30)
+                            StrideSettings.set(context, strideCm)
+                        }) { Text("−") }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(onClick = {
+                            strideCm = (strideCm + 1).coerceAtMost(120)
+                            StrideSettings.set(context, strideCm)
+                        }) { Text("+") }
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))

@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
             Intent(this, TrackingService::class.java)
                 .setAction(TrackingService.ACTION_START)
                 .putExtra(TrackingService.EXTRA_MODE, mode.name)
+                .putExtra(TrackingService.EXTRA_STRIDE, StrideSettings.get(this) / 100f)
         )
     }
 
