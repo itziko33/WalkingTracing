@@ -5,9 +5,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+
+
 data class TrackPoint(val lat: Double, val lon: Double, val time: Long)
 
+enum class WalkMode { OUTDOOR, INDOOR }
+
 data class RunState(
+    val mode: WalkMode = WalkMode.OUTDOOR,
+    val steps: Int = 0,
     val isTracking: Boolean = false,
     val points: List<TrackPoint> = emptyList(),
     val distanceMeters: Double = 0.0,
@@ -22,8 +28,19 @@ object TrackingRepository {
     private val _state = MutableStateFlow(RunState())
     val state: StateFlow<RunState> = _state.asStateFlow()
 
-    fun start() {
-        _state.value = RunState(isTracking = true, startTime = System.currentTimeMillis())
+    fun start(mode: WalkMode) {
+        _state.value = RunState(mode = mode, isTracking = true, startTime = System.currentTimeMillis())
+    }
+
+    /** Indoors the distance comes from steps; outdoors GPS stays the distance source. */
+    fun setSteps(steps: Int, strideMeters: Float) {
+        _state.update {
+            it.copy(
+                steps = steps,
+                distanceMeters = if (it.mode == WalkMode.INDOOR) steps * strideMeters.toDouble()
+                else it.distanceMeters
+            )
+        }
     }
 
     fun addPoint(point: TrackPoint, metersFromPrevious: Float) {

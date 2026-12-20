@@ -9,6 +9,10 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.os.Build
 import android.os.IBinder
@@ -34,6 +38,8 @@ class TrackingService : Service() {
     companion object {
         const val ACTION_START = "walktracker.START"
         const val ACTION_STOP = "walktracker.STOP"
+        const val EXTRA_MODE = "walktracker.MODE"
+        const val STRIDE_M = 0.70f              // step length in metres — adjust to yours
         private const val CHANNEL_ID = "tracking"
         private const val NOTIF_ID = 1
 
@@ -44,7 +50,22 @@ class TrackingService : Service() {
     }
 
     private lateinit var fused: FusedLocationProviderClient
+    private lateinit var sensorManager: SensorManager
     private var lastAccepted: Location? = null
+    private var mode = WalkMode.OUTDOOR
+    private var stepBaseline = -1f
+
+    private val stepListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val total = event.values[0]               // steps since the phone booted
+            if (stepBaseline < 0f) stepBaseline = total
+            TrackingRepository.setSteps((total - stepBaseline).toInt(), STRIDE_M)
+            if (mode == WalkMode.INDOOR) {
+                getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
+            }
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -55,48 +76,71 @@ class TrackingService : Service() {
     override fun onCreate() {
         super.onCreate()
         fused = LocationServices.getFusedLocationProviderClient(this)
+        sensorManager = getSystemService(SensorManager::class.java)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> startTracking()
+            ACTION_START -> startTracking(
+                WalkMode.valueOf(intent.getStringExtra(EXTRA_MODE) ?: WalkMode.OUTDOOR.name)
+            )
             ACTION_STOP -> stopTracking()
         }
         return START_NOT_STICKY
     }
 
-    private fun startTracking() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
+    private fun startTracking(walkMode: WalkMode) {
+        mode = walkMode
+        val hasLocation = granted(Manifest.permission.ACCESS_FINE_LOCATION)
+        val hasActivity = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                granted(Manifest.permission.ACTIVITY_RECOGNITION)
+
+        if ((mode == WalkMode.OUTDOOR && !hasLocation) || (mode == WalkMode.INDOOR && !hasActivity)) {
             stopSelf()
             return
         }
 
-        createChannel()
-        ServiceCompat.startForeground(
-            this,
-            NOTIF_ID,
-            buildNotification(0.0),
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
-        )
-
         lastAccepted = null
-        TrackingRepository.start()
+        stepBaseline = -1f
+        TrackingRepository.start(mode)
 
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L)
-            .setMinUpdateIntervalMillis(1000L)
-            .setWaitForAccurateLocation(true)
-            .build()
+        createChannel()
+        ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(), foregroundType(hasActivity))
 
-        try {
-            fused.requestLocationUpdates(request, callback, Looper.getMainLooper())
-        } catch (e: SecurityException) {
-            stopTracking()
+        // Steps are counted in both modes
+        if (hasActivity) {
+            sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)?.let {
+// maxReportLatencyUs = 0 → deliver each update immediately, no batching
+                sensorManager.registerListener(stepListener, it, SensorManager.SENSOR_DELAY_UI, 0)
+            }
         }
+
+        // GPS only outdoors
+        if (mode == WalkMode.OUTDOOR) {
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L)
+                .setMinUpdateIntervalMillis(1000L)
+                .setWaitForAccurateLocation(true)
+                .build()
+            try {
+                fused.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            } catch (e: SecurityException) {
+                stopTracking()
+            }
+        }
+    }
+
+    private fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun foregroundType(hasActivity: Boolean): Int {
+        var type = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mode == WalkMode.OUTDOOR)
+            type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hasActivity)
+            type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
+        return type
     }
 
     private fun handleLocation(loc: Location) {
@@ -121,11 +165,12 @@ class TrackingService : Service() {
         TrackingRepository.addPoint(TrackPoint(loc.latitude, loc.longitude, loc.time), step)
 
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIF_ID, buildNotification(TrackingRepository.state.value.distanceMeters))
+        nm.notify(NOTIF_ID, buildNotification())
     }
 
     private fun stopTracking() {
         fused.removeLocationUpdates(callback)
+        sensorManager.unregisterListener(stepListener)
         TrackingRepository.stop()
         WalkStorage.save(applicationContext, TrackingRepository.state.value)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -134,6 +179,7 @@ class TrackingService : Service() {
 
     override fun onDestroy() {
         fused.removeLocationUpdates(callback)
+        sensorManager.unregisterListener(stepListener)
         super.onDestroy()
     }
 
@@ -146,7 +192,8 @@ class TrackingService : Service() {
         }
     }
 
-    private fun buildNotification(meters: Double): Notification {
+    private fun buildNotification(): Notification {
+        val s = TrackingRepository.state.value
         val openApp = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -159,8 +206,8 @@ class TrackingService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("Walk in progress")
-            .setContentText(String.format(Locale.US, "%.2f km", meters / 1000.0))
+            .setContentTitle(if (mode == WalkMode.INDOOR) "Indoor walk" else "Outdoor walk")
+            .setContentText(String.format(Locale.US, "%.2f km · %d steps", s.distanceMeters / 1000.0, s.steps))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openApp)

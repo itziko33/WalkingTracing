@@ -11,6 +11,8 @@ data class SavedWalk(
     val endTime: Long,
     val distanceMeters: Double,
     val points: List<TrackPoint>,
+    val mode: WalkMode = WalkMode.OUTDOOR,
+    val steps: Int = 0,
 ) {
     val durationMs: Long get() = endTime - startTime
 }
@@ -21,19 +23,27 @@ object WalkStorage {
     private fun dir(ctx: Context) = File(ctx.filesDir, "walks").apply { mkdirs() }
 
     fun save(ctx: Context, state: RunState): SavedWalk? {
-        if (state.points.size < 2) return null   // nothing worth saving
+        val worthSaving = when (state.mode) {
+            WalkMode.OUTDOOR -> state.points.size >= 2
+            WalkMode.INDOOR -> state.steps > 0
+        }
+        if (!worthSaving) return null
         val walk = SavedWalk(
             id = state.startTime,
             startTime = state.startTime,
             endTime = state.endTime,
             distanceMeters = state.distanceMeters,
             points = state.points,
+            mode = state.mode,
+            steps = state.steps,
         )
         val json = JSONObject().apply {
             put("id", walk.id)
             put("startTime", walk.startTime)
             put("endTime", walk.endTime)
             put("distanceMeters", walk.distanceMeters)
+            put("mode", walk.mode.name)
+            put("steps", walk.steps)
             put("points", JSONArray().apply {
                 walk.points.forEach { p -> put(JSONArray().put(p.lat).put(p.lon).put(p.time)) }
             })
@@ -70,6 +80,9 @@ object WalkStorage {
             endTime = o.getLong("endTime"),
             distanceMeters = o.getDouble("distanceMeters"),
             points = pts,
+            mode = runCatching { WalkMode.valueOf(o.optString("mode", "OUTDOOR")) }
+                .getOrDefault(WalkMode.OUTDOOR),
+            steps = o.optInt("steps", 0),
         )
     } catch (e: Exception) {
         null   // skip corrupted files

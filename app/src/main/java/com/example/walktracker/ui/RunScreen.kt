@@ -28,18 +28,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.walktracker.TrackingRepository
+import com.example.walktracker.WalkMode
 import kotlinx.coroutines.delay
 import java.util.Locale
 
 @Composable
 fun RunScreen(
-    onStart: () -> Unit,
+    onStart: (WalkMode) -> Unit,
+
     onStop: () -> Unit,
     onReset: () -> Unit,
     onOpenHistory: () -> Unit,
 ) {
+
     val state by TrackingRepository.state.collectAsStateWithLifecycle()
+    var selectedMode by rememberSaveable { mutableStateOf(WalkMode.OUTDOOR) }
 
     // Ticks every second while tracking so the timer updates
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -84,6 +90,13 @@ fun RunScreen(
                 Stat("Time", formatDuration(elapsedMs))
                 Stat("Pace", formatPace(elapsedMs, state.distanceMeters))
             }
+            if (state.isTracking || state.isFinished) {
+                Text(
+                    "${state.steps} steps · ${if (state.mode == WalkMode.INDOOR) "Indoor" else "Outdoor"}",
+                    color = Color.Gray,
+                    modifier = Modifier.padding(start = 16.dp, bottom = 12.dp)
+                )
+            }
         }
         Spacer(Modifier.height(12.dp))
 
@@ -93,7 +106,16 @@ fun RunScreen(
                 .fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
-            if (state.points.isNotEmpty()) {
+            if (state.mode == WalkMode.INDOOR && (state.isTracking || state.isFinished)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "${state.steps}",
+                        style = MaterialTheme.typography.displayLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text("steps", color = Color.Gray)
+                }
+            } else if (state.points.isNotEmpty()) {
                 RouteMap(
                     points = state.points,
                     fitWholeRoute = state.isFinished,
@@ -108,6 +130,18 @@ fun RunScreen(
         }
         Spacer(Modifier.height(12.dp))
 
+        if (!state.isTracking && !state.isFinished) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModeButton("Outdoor (GPS)", selectedMode == WalkMode.OUTDOOR, Modifier.weight(1f)) {
+                    selectedMode = WalkMode.OUTDOOR
+                }
+                ModeButton("Indoor (steps)", selectedMode == WalkMode.INDOOR, Modifier.weight(1f)) {
+                    selectedMode = WalkMode.INDOOR
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
         when {
             state.isTracking -> Button(
                 onClick = onStop,
@@ -121,7 +155,7 @@ fun RunScreen(
             ) { Text("New walk") }
 
             else -> Button(
-                onClick = onStart,
+                onClick = { onStart(selectedMode) },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Start") }
         }
@@ -134,6 +168,12 @@ fun RunScreen(
             ) { Text("History") }
         }
     }
+}
+
+@Composable
+private fun ModeButton(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    if (selected) Button(onClick = onClick, modifier = modifier) { Text(label) }
+    else OutlinedButton(onClick = onClick, modifier = modifier) { Text(label) }
 }
 
 @Composable

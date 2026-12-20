@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.walktracker.SavedWalk
+import com.example.walktracker.WalkMode
 import com.example.walktracker.WalkStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,13 +75,29 @@ fun WalkDetailScreen(walkId: Long, onBack: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            RouteMap(
-                points = w.points,
-                fitWholeRoute = true,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+            Text(
+                "${w.steps} steps · ${if (w.mode == WalkMode.INDOOR) "Indoor" else "Outdoor"}",
+                color = Color.Gray
             )
+            Spacer(Modifier.height(12.dp))
+            if (w.mode == WalkMode.OUTDOOR && w.points.size > 1) {
+                RouteMap(
+                    points = w.points,
+                    fitWholeRoute = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            } else {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Indoor walk — no route recorded", color = Color.Gray)
+                }
+            }
         }
     }
 

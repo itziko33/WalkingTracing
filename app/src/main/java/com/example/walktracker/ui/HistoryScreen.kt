@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.walktracker.SavedWalk
+import com.example.walktracker.WalkMode
 import com.example.walktracker.WalkStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -77,7 +78,7 @@ fun HistoryScreen(onBack: () -> Unit, onOpen: (Long) -> Unit) {
                                 Column {
                                     Text(formatDate(walk.startTime), fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        "${formatElapsed(walk.durationMs)} · ${formatPaceOf(walk.durationMs, walk.distanceMeters)}",
+                                        "${if (walk.mode == WalkMode.INDOOR) "Indoor" else "Outdoor"} · ${formatElapsed(walk.durationMs)} · ${walk.steps} steps",
                                         color = Color.Gray,
                                         style = MaterialTheme.typography.bodyMedium
                                     )
