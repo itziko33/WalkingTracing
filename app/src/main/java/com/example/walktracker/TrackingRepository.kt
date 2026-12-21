@@ -7,14 +7,13 @@ import kotlinx.coroutines.flow.update
 
 
 
-data class TrackPoint(val lat: Double, val lon: Double, val time: Long)
-
+data class TrackPoint(val lat: Double, val lon: Double, val time: Long, val alt: Double = Double.NaN)
 
 
 enum class WalkMode { OUTDOOR, INDOOR }
 
 /** Indoor position in metres from the start point: x = east, y = north. */
-data class PdrPoint(val x: Float, val y: Float)
+data class PdrPoint(val x: Float, val y: Float, val t: Long = 0L)
 
 data class RunState(
     val mode: WalkMode = WalkMode.OUTDOOR,
@@ -39,7 +38,8 @@ object TrackingRepository {
             mode = mode,
             isTracking = true,
             startTime = System.currentTimeMillis(),
-            indoorPath = if (mode == WalkMode.INDOOR) listOf(PdrPoint(0f, 0f)) else emptyList(),
+            indoorPath = if (mode == WalkMode.INDOOR)
+                listOf(PdrPoint(0f, 0f, System.currentTimeMillis())) else emptyList(),
         )
     }
 

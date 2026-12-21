@@ -47,11 +47,16 @@ object WalkStorage {
             put("mode", walk.mode.name)
             put("steps", walk.steps)
             put("indoorPath", JSONArray().apply {
-                walk.indoorPath.forEach { p -> put(JSONArray().put(p.x.toDouble()).put(p.y.toDouble())) }
+                walk.indoorPath.forEach { p ->
+                    put(JSONArray().put(p.x.toDouble()).put(p.y.toDouble()).put(p.t))
+                }
             })
             put("points", JSONArray().apply {
-                walk.points.forEach { p -> put(JSONArray().put(p.lat).put(p.lon).put(p.time)) }
-            })
+                walk.points.forEach { p ->
+                    put(JSONArray().put(p.lat).put(p.lon).put(p.time).apply {
+                        if (!p.alt.isNaN()) put(p.alt)
+                    })
+                }            })
         }
         // Write to temp file then rename, so a crash never leaves a half-written walk
         val tmp = File(dir(ctx), "${walk.id}.json.tmp")
@@ -77,8 +82,10 @@ object WalkStorage {
         val arr = o.getJSONArray("points")
         val pts = List(arr.length()) { i ->
             val p = arr.getJSONArray(i)
-            TrackPoint(p.getDouble(0), p.getDouble(1), p.getLong(2))
-        }
+            TrackPoint(
+                p.getDouble(0), p.getDouble(1), p.getLong(2),
+                if (p.length() > 3) p.getDouble(3) else Double.NaN
+            )        }
         SavedWalk(
             id = o.getLong("id"),
             startTime = o.getLong("startTime"),
@@ -91,7 +98,7 @@ object WalkStorage {
             indoorPath = o.optJSONArray("indoorPath")?.let { a ->
                 List(a.length()) { i ->
                     val p = a.getJSONArray(i)
-                    PdrPoint(p.getDouble(0).toFloat(), p.getDouble(1).toFloat())
+                    PdrPoint(p.getDouble(0).toFloat(), p.getDouble(1).toFloat(), p.optLong(2, 0L))
                 }
             } ?: emptyList(),
         )

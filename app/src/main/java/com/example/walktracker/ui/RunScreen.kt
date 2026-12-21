@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalContext
 import com.example.walktracker.StrideSettings
+import com.example.walktracker.WeightSettings
 import com.example.walktracker.WalkMode
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -52,6 +53,7 @@ fun RunScreen(
     var selectedMode by rememberSaveable { mutableStateOf(WalkMode.OUTDOOR) }
     val context = LocalContext.current
     var strideCm by remember { mutableIntStateOf(StrideSettings.get(context)) }
+    var weightKg by remember { mutableIntStateOf(WeightSettings.get(context)) }
 
     // Ticks every second while tracking so the timer updates
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -161,6 +163,26 @@ fun RunScreen(
                             StrideSettings.set(context, strideCm)
                         }) { Text("+") }
                     }
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Body weight: $weightKg kg")
+                Row {
+                    OutlinedButton(onClick = {
+                        weightKg = (weightKg - 1).coerceAtLeast(30)
+                        WeightSettings.set(context, weightKg)
+                    }) { Text("−") }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = {
+                        weightKg = (weightKg + 1).coerceAtMost(200)
+                        WeightSettings.set(context, weightKg)
+                    }) { Text("+") }
                 }
             }
             Spacer(Modifier.height(8.dp))

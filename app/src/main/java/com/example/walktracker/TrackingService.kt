@@ -95,7 +95,7 @@ class TrackingService : Service() {
             pdrX += strideM * sin(heading)
             pdrY += strideM * cos(heading)
         }
-        TrackingRepository.addPdrPoint(PdrPoint(pdrX, pdrY))
+        TrackingRepository.addPdrPoint(PdrPoint(pdrX, pdrY, System.currentTimeMillis()))
     }
 
     private val stepListener = object : SensorEventListener {
@@ -211,7 +211,7 @@ class TrackingService : Service() {
         val prev = lastAccepted
         if (prev == null) {
             lastAccepted = loc
-            TrackingRepository.addPoint(TrackPoint(loc.latitude, loc.longitude, loc.time), 0f)
+            TrackingRepository.addPoint(loc.toTrackPoint(), 0f)
             return
         }
 
@@ -224,10 +224,19 @@ class TrackingService : Service() {
         if (dtSec > 0 && step / dtSec > MAX_SPEED_MPS) return
 
         lastAccepted = loc
-        TrackingRepository.addPoint(TrackPoint(loc.latitude, loc.longitude, loc.time), step)
-
+        TrackingRepository.addPoint(loc.toTrackPoint(), step)
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(NOTIF_ID, buildNotification())
+    }
+
+    /** Altitude above sea level when Android provides it (Android 14+), else GPS altitude. */
+    private fun Location.toTrackPoint(): TrackPoint {
+        val alt = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hasMslAltitude() -> mslAltitudeMeters
+            hasAltitude() -> altitude
+            else -> Double.NaN
+        }
+        return TrackPoint(latitude, longitude, time, alt)
     }
 
     private fun stopTracking() {
